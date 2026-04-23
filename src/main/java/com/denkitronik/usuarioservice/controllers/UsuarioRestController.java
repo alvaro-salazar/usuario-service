@@ -2,6 +2,7 @@ package com.denkitronik.usuarioservice.controllers;
 
 import com.denkitronik.usuarioservice.dto.ActualizarUsuarioDto;
 import com.denkitronik.usuarioservice.dto.CrearUsuarioDto;
+import com.denkitronik.usuarioservice.dto.PaginaDto;
 import com.denkitronik.usuarioservice.dto.UsuarioDto;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.core.Response;
@@ -32,10 +33,14 @@ public class UsuarioRestController {
     }
 
     @GetMapping("/usuarios")
-    public List<UsuarioDto> listar() {
-        return realmResource.users().list().stream()
-                .map(this::toDto)
-                .toList();
+    public PaginaDto listar(
+            @RequestParam(defaultValue = "0")  int page,
+            @RequestParam(defaultValue = "10") int size) {
+        int first = page * size;
+        List<UsuarioDto> usuarios = realmResource.users().list(first, size)
+                .stream().map(this::toDto).toList();
+        int total = realmResource.users().count();
+        return new PaginaDto(usuarios, total, page, size);
     }
 
     @GetMapping("/usuarios/{id}")
