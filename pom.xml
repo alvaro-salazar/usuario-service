@@ -58,6 +58,13 @@
 			<version>26.0.0</version>
 		</dependency>
 
+		<!-- AWS S3 SDK v2 — compatible con MinIO para almacenamiento de objetos -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<version>2.26.12</version>
+		</dependency>
+
 		<dependency>
 			<groupId>org.projectlombok</groupId>
 			<artifactId>lombok</artifactId>

@@ -9,5 +9,6 @@ public record UsuarioDto(
     String firstName,
     String lastName,
     boolean enabled,
-    List<String> roles
+    List<String> roles,
+    String fotoUrl    // URL de la foto de perfil. Puede ser null si el usuario no tiene foto.
 ) {}

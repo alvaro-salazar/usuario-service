@@ -4,6 +4,7 @@ import com.denkitronik.usuarioservice.dto.ActualizarUsuarioDto;
 import com.denkitronik.usuarioservice.dto.CrearUsuarioDto;
 import com.denkitronik.usuarioservice.dto.PaginaDto;
 import com.denkitronik.usuarioservice.dto.UsuarioDto;
+import com.denkitronik.usuarioservice.service.MinioService;
 import jakarta.validation.Valid;
 import jakarta.ws.rs.core.Response;
 import org.keycloak.admin.client.resource.RealmResource;
@@ -12,11 +13,14 @@ import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,9 +31,11 @@ import java.util.Map;
 public class UsuarioRestController {
 
     private final RealmResource realmResource;
+    private final MinioService  minioService;
 
-    public UsuarioRestController(RealmResource realmResource) {
+    public UsuarioRestController(RealmResource realmResource, MinioService minioService) {
         this.realmResource = realmResource;
+        this.minioService  = minioService;
     }
 
     @GetMapping("/usuarios")
@@ -56,7 +62,6 @@ public class UsuarioRestController {
 
     @PostMapping("/usuarios")
     public ResponseEntity<?> crear(@Valid @RequestBody CrearUsuarioDto dto) {
-        // 1. Construir representación de usuario
         UserRepresentation user = new UserRepresentation();
         user.setUsername(dto.username());
         user.setEmail(dto.email());
@@ -65,7 +70,6 @@ public class UsuarioRestController {
         user.setEnabled(true);
         user.setEmailVerified(true);
 
-        // 2. Crear en Keycloak
         try (Response response = realmResource.users().create(user)) {
             if (response.getStatus() == 409) {
                 return ResponseEntity.status(HttpStatus.CONFLICT)
@@ -75,18 +79,15 @@ public class UsuarioRestController {
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                         .body(Map.of("mensaje", "Error al crear usuario: " + response.getStatus()));
             }
-            // Extraer el ID del header Location: .../users/{id}
             String location = response.getHeaderString("Location");
-            String userId = location.substring(location.lastIndexOf('/') + 1);
+            String userId   = location.substring(location.lastIndexOf('/') + 1);
 
-            // 3. Establecer contraseña
             CredentialRepresentation cred = new CredentialRepresentation();
             cred.setType(CredentialRepresentation.PASSWORD);
             cred.setValue(dto.password());
             cred.setTemporary(false);
             realmResource.users().get(userId).resetPassword(cred);
 
-            // 4. Asignar rol
             asignarRol(userId, dto.rol());
 
             return ResponseEntity.status(HttpStatus.CREATED)
@@ -99,7 +100,7 @@ public class UsuarioRestController {
                                         @Valid @RequestBody ActualizarUsuarioDto dto) {
         try {
             UserResource userResource = realmResource.users().get(id);
-            UserRepresentation user = userResource.toRepresentation();
+            UserRepresentation user   = userResource.toRepresentation();
 
             user.setEmail(dto.email());
             user.setFirstName(dto.firstName());
@@ -107,7 +108,6 @@ public class UsuarioRestController {
             user.setEnabled(dto.enabled());
             userResource.update(user);
 
-            // Actualizar rol: quitar roles actuales y asignar el nuevo
             String rolActual = obtenerRolPrincipal(id);
             if (!rolActual.equals(dto.rol())) {
                 if (!rolActual.isEmpty()) {
@@ -135,6 +135,45 @@ public class UsuarioRestController {
         }
     }
 
+    /**
+     * Recibe una imagen (multipart/form-data), la sube a MinIO y guarda
+     * la URL pública como atributo "foto_url" del usuario en Keycloak.
+     */
+    @PostMapping(value = "/usuarios/{id}/foto",
+                 consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> subirFoto(
+            @PathVariable String id,
+            @RequestParam("archivo") MultipartFile archivo) {
+        try {
+            // 1. Subir imagen a MinIO → obtener URL pública
+            String fotoUrl = minioService.subirFoto(id, archivo);
+
+            // 2. Leer la representación actual del usuario en Keycloak
+            UserResource       userResource = realmResource.users().get(id);
+            UserRepresentation user         = userResource.toRepresentation();
+
+            // 3. Agregar/actualizar el atributo foto_url
+            //    Keycloak guarda atributos como Map<String, List<String>>
+            Map<String, List<String>> atributos = user.getAttributes();
+            if (atributos == null) {
+                atributos = new HashMap<>();
+            }
+            atributos.put("foto_url", List.of(fotoUrl));
+            user.setAttributes(atributos);
+
+            // 4. Persistir el cambio en Keycloak
+            userResource.update(user);
+
+            return ResponseEntity.ok(Map.of(
+                    "mensaje", "Foto actualizada",
+                    "fotoUrl", fotoUrl
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("mensaje", "Error al subir la foto: " + e.getMessage()));
+        }
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private void asignarRol(String userId, String rolNombre) {
@@ -154,6 +193,16 @@ public class UsuarioRestController {
 
     private UsuarioDto toDto(UserRepresentation user) {
         List<String> roles = obtenerRoles(user.getId());
+
+        // Leer el atributo personalizado foto_url de Keycloak (puede ser null)
+        String fotoUrl = null;
+        if (user.getAttributes() != null) {
+            List<String> valores = user.getAttributes().get("foto_url");
+            if (valores != null && !valores.isEmpty()) {
+                fotoUrl = valores.get(0);
+            }
+        }
+
         return new UsuarioDto(
                 user.getId(),
                 user.getUsername(),
@@ -161,7 +210,8 @@ public class UsuarioRestController {
                 user.getFirstName(),
                 user.getLastName(),
                 Boolean.TRUE.equals(user.isEnabled()),
-                roles
+                roles,
+                fotoUrl
         );
     }
 
