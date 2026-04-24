@@ -43,7 +43,7 @@ public class MinioService {
                 .build();
 
         s3Client.putObject(putRequest,
-                RequestBody.fromInputStream(archivo.getInputStream(), archivo.getSize()));
+                RequestBody.fromBytes(archivo.getBytes()));
 
         return publicUrl + "/" + bucket + "/" + objectKey;
     }
