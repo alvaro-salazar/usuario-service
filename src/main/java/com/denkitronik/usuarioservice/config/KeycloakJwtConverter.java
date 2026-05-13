@@ -6,26 +6,17 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Component
 public class KeycloakJwtConverter implements Converter<Jwt, AbstractAuthenticationToken> {
 
-    private final JwtGrantedAuthoritiesConverter defaultConverter =
-            new JwtGrantedAuthoritiesConverter();
-
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
-        Collection<GrantedAuthority> authorities = Stream.concat(
-                defaultConverter.convert(jwt).stream(),
-                extractRealmRoles(jwt).stream()
-        ).collect(Collectors.toSet());
-
+        Collection<GrantedAuthority> authorities = extractRealmRoles(jwt);
         String username = jwt.getClaimAsString("preferred_username");
         return new JwtAuthenticationToken(jwt, authorities, username);
     }
